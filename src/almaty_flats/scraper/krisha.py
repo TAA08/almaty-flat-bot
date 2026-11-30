@@ -9,7 +9,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 from almaty_flats.config import AppConfig, FiltersConfig
-from almaty_flats.filters import detect_newbuild, parse_title_meta
+from almaty_flats.filters import detect_newbuild, parse_posted_label, parse_title_meta
 from almaty_flats.models import Listing
 
 logger = logging.getLogger(__name__)
@@ -148,6 +148,10 @@ class KrishaScraper:
                 if owner.startswith("Личность подтверждена"):
                     owner = "Специалист (личность подтверждена)"
 
+            date_el = card.select_one(".a-map-sidebar-item__date")
+            posted_label = date_el.get_text(" ", strip=True) if date_el else ""
+            posted_at = parse_posted_label(posted_label)
+
             img = card.select_one("img.a-image__img")
             photo = ""
             district = ""
@@ -244,6 +248,8 @@ class KrishaScraper:
                     owner=owner or str(meta.get("ownerName") or ""),
                     photo_url=photo,
                     raw_text=raw_text,
+                    posted_at=posted_at,
+                    posted_label=posted_label,
                     is_newbuild=is_newbuild,
                     extras={
                         "storage": card.get("data-storage"),

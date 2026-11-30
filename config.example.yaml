@@ -1,4 +1,4 @@
-# Профиль поиска: вторичка Алматы по ТЗ покупателя.
+# Профиль поиска: вторичка Алматы.
 # Скопируйте в config.yaml.
 
 city: almaty
@@ -12,6 +12,7 @@ filters:
   area_to: null
   secondary_only: true
   exclude_first_last_floor: true
+  require_floor_info: true
   owners_only: false
 
   districts:
@@ -35,18 +36,13 @@ filters:
     - офис
     - магазин
 
-  # Soft score: жилое +40, балкон +30, не угловая +30
-  score_living: 40
-  score_balcony: 30
-  score_not_corner: 30
   suspicious_price_per_m2_below: 350000
   suspicious_absolute_below: 12000000
 
 # Страниц на каждый район (~20 объявлений)
 max_pages: 2
-# Лучше 5 сильных, чем 50 случайных
-max_notify: 5
-max_review_notify: 3
+# Не больше 15 за дайджест, сначала самые свежие
+max_notify: 15
 
 schedule:
   timezone: Asia/Almaty

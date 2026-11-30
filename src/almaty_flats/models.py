@@ -1,18 +1,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Literal
 
 
-ScoreLabel = Literal["excellent", "interesting", "needs_check", "unscored"]
-Bucket = Literal["main", "needs_review", "rejected"]
-
-
-@dataclass(slots=True)
-class SoftSignals:
-    living_condition: bool | None = None  # True=confirmed good, False=bad, None=unknown
-    has_balcony: bool | None = None
-    not_corner: bool | None = None
+Bucket = Literal["main", "rejected"]
 
 
 @dataclass(slots=True)
@@ -33,13 +26,12 @@ class Listing:
     photo_url: str = ""
     source: str = "krisha"
     raw_text: str = ""
+    posted_at: datetime | None = None
+    posted_label: str = ""
     is_newbuild: bool = False
     suspicious_price: bool = False
-    score: int = 0
-    score_label: ScoreLabel = "unscored"
     bucket: Bucket = "rejected"
     reject_reasons: list[str] = field(default_factory=list)
-    soft: SoftSignals = field(default_factory=SoftSignals)
     extras: dict = field(default_factory=dict)
 
     @property
@@ -49,14 +41,14 @@ class Listing:
         return f"{self.price:,}".replace(",", " ") + f" {self.currency}"
 
     @property
-    def score_badge(self) -> str:
-        mapping = {
-            "excellent": "Отличное предложение",
-            "interesting": "Интересное предложение",
-            "needs_check": "Требует проверки",
-            "unscored": "Без оценки",
-        }
-        return mapping[self.score_label]
+    def freshness_key(self) -> tuple:
+        """Newer first: known date, then higher Krisha id."""
+        ts = self.posted_at.timestamp() if self.posted_at else 0.0
+        try:
+            lid = int(self.id)
+        except ValueError:
+            lid = 0
+        return (ts, lid)
 
     def matches_text(self) -> str:
         return " ".join(

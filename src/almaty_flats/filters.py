@@ -1,45 +1,22 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from almaty_flats.config import FiltersConfig
-from almaty_flats.models import Listing, SoftSignals
+from almaty_flats.models import Listing
 
 _ROOMS_RE = re.compile(r"(\d+)\s*[-–]?\s*комн", re.IGNORECASE)
 _AREA_RE = re.compile(r"(\d+(?:[.,]\d+)?)\s*м²")
 _FLOOR_PAIR_RE = re.compile(r"(\d+)\s*/\s*(\d+)\s*этаж", re.IGNORECASE)
 _FLOOR_ONLY_RE = re.compile(r"(\d+)\s*этаж", re.IGNORECASE)
 
-_LIVING_POS = (
-    "жилое состояние",
-    "жилом состоянии",
-    "евроремонт",
-    "евро ремонт",
-    "хороший ремонт",
-    "свежий ремонт",
-    "отличный ремонт",
-    "после ремонта",
-    "с ремонтом",
-    "чистовая",
-    "дизайнерский ремонт",
-)
-_LIVING_NEG = (
-    "под ремонт",
-    "требует ремонта",
-    "нужен ремонт",
-    "черновая",
-    "без ремонта",
-    "под чистовую",
-)
-_BALCONY_POS = ("балкон", "лоджи", "лоджия", "лоджии")
-_CORNER_NEG_MARKERS = ("не угловая", "неуголов", "неугловая", "не угловой")
-_CORNER_POS_MARKERS = ("угловая", "угловой")  # after checking neg
 _NEWBUILD_MARKERS = (
     "новостройка",
     "от застройщика",
     "жк «",
     'жк "',
-    "жк «",
 )
 _EXCLUSION_EXTRA = (
     "аренда",
@@ -54,6 +31,25 @@ _EXCLUSION_EXTRA = (
     "таунхаус",
     "зем. участок",
     "земельный участок",
+)
+
+_MONTHS_RU = {
+    "января": 1,
+    "февраля": 2,
+    "марта": 3,
+    "апреля": 4,
+    "мая": 5,
+    "июня": 6,
+    "июля": 7,
+    "августа": 8,
+    "сентября": 9,
+    "октября": 10,
+    "ноября": 11,
+    "декабря": 12,
+}
+_DATE_RE = re.compile(
+    r"(\d{1,2})\s+(" + "|".join(_MONTHS_RU.keys()) + r")(?:\s+(\d{4}))?",
+    re.IGNORECASE,
 )
 
 
@@ -88,43 +84,37 @@ def parse_title_meta(title: str) -> tuple[int | None, float | None, str, int | N
     return rooms, area, floor, floor_num, floors_total
 
 
-def detect_soft_signals(text: str) -> SoftSignals:
-    lowered = text.casefold()
-    living: bool | None = None
-    if _contains_any(lowered, _LIVING_POS):
-        living = True
-    elif _contains_any(lowered, _LIVING_NEG):
-        living = False
+def parse_posted_label(label: str, *, now: datetime | None = None) -> datetime | None:
+    """Parse Krisha card dates like 'сегодня', 'вчера', '30 ноября'."""
+    text = " ".join((label or "").casefold().split())
+    if not text:
+        return None
 
-    balcony: bool | None = None
-    if _contains_any(lowered, _BALCONY_POS):
-        balcony = True
+    tz = ZoneInfo("Asia/Almaty")
+    now = now or datetime.now(tz)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=tz)
 
-    not_corner: bool | None = None
-    if _contains_any(lowered, _CORNER_NEG_MARKERS):
-        not_corner = True
-    elif "угловая" in lowered or "угловой" in lowered:
-        not_corner = False
+    if text == "сегодня":
+        return now.replace(hour=23, minute=59, second=0, microsecond=0)
+    if text == "вчера":
+        day = now.fromordinal(now.toordinal() - 1)
+        return day.replace(hour=12, minute=0, second=0, microsecond=0, tzinfo=tz)
 
-    return SoftSignals(living_condition=living, has_balcony=balcony, not_corner=not_corner)
-
-
-def compute_score(soft: SoftSignals, filters: FiltersConfig) -> tuple[int, str]:
-    score = 0
-    if soft.living_condition is True:
-        score += filters.score_living
-    if soft.has_balcony is True:
-        score += filters.score_balcony
-    if soft.not_corner is True:
-        score += filters.score_not_corner
-
-    if score >= 80:
-        label = "excellent"
-    elif score >= 50:
-        label = "interesting"
-    else:
-        label = "needs_check"
-    return score, label
+    m = _DATE_RE.search(text)
+    if not m:
+        return None
+    day = int(m.group(1))
+    month = _MONTHS_RU[m.group(2).casefold()]
+    year = int(m.group(3)) if m.group(3) else now.year
+    try:
+        dt = datetime(year, month, day, 12, 0, tzinfo=tz)
+    except ValueError:
+        return None
+    # If date is far in the future (year omitted near Jan), roll back a year.
+    if dt > now.replace(hour=23, minute=59) and not m.group(3):
+        dt = dt.replace(year=year - 1)
+    return dt
 
 
 def district_needles(filters: FiltersConfig) -> list[str]:
@@ -160,7 +150,6 @@ def is_excluded(listing: Listing, filters: FiltersConfig) -> list[str]:
 
     needles = district_needles(filters)
     if needles and not _contains_any(text, needles):
-        # If scraped by district alias, district field may already be set from Krisha alt text
         if listing.district and _contains_any(listing.district, needles):
             pass
         elif listing.extras.get("region_alias"):
@@ -183,15 +172,19 @@ def is_excluded(listing: Listing, filters: FiltersConfig) -> list[str]:
     if filters.include_keywords and not _contains_any(text, filters.include_keywords):
         reasons.append("include_keywords")
 
+    if filters.require_floor_info or filters.exclude_first_last_floor:
+        if listing.floor_num is None or listing.floors_total is None:
+            reasons.append("этаж не указан")
+        elif filters.exclude_first_last_floor and (
+            listing.floor_num <= 1 or listing.floor_num >= listing.floors_total
+        ):
+            reasons.append("первый/последний этаж")
+
     return reasons
 
 
 def evaluate_listing(listing: Listing, filters: FiltersConfig) -> Listing:
-    """Apply hard/soft filters, score, and assign bucket in-place."""
-    text = listing.matches_text()
-    listing.soft = detect_soft_signals(text)
-    listing.score, listing.score_label = compute_score(listing.soft, filters)
-
+    """Apply hard filters and assign bucket in-place."""
     if listing.price is not None and listing.area and listing.area > 0:
         per_m2 = listing.price / listing.area
         if (
@@ -201,30 +194,12 @@ def evaluate_listing(listing: Listing, filters: FiltersConfig) -> Listing:
             listing.suspicious_price = True
 
     hard_reasons = is_excluded(listing, filters)
-
-    # Floor hard rule / review bucket
-    floor_issue = False
-    if filters.exclude_first_last_floor:
-        if listing.floor_num is None or listing.floors_total is None:
-            floor_issue = True
-        elif listing.floor_num <= 1 or listing.floor_num >= listing.floors_total:
-            hard_reasons.append("первый/последний этаж")
-
     listing.reject_reasons = hard_reasons
-
-    if hard_reasons:
-        listing.bucket = "rejected"
-    elif floor_issue:
-        listing.bucket = "needs_review"
-        listing.score_label = "needs_check"
-    else:
-        listing.bucket = "main"
-
+    listing.bucket = "rejected" if hard_reasons else "main"
     return listing
 
 
 def passes_filters(listing: Listing, filters: FiltersConfig) -> bool:
-    """Backward-compatible helper: True for main bucket only."""
     evaluate_listing(listing, filters)
     return listing.bucket == "main"
 

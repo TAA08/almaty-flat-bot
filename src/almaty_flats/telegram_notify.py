@@ -13,25 +13,8 @@ TELEGRAM_API = "https://api.telegram.org/bot{token}/sendMessage"
 MAX_MESSAGE_LEN = 3900
 
 
-def _soft_flags(listing: Listing) -> str:
-    bits: list[str] = []
-    soft = listing.soft
-    if soft.living_condition is True:
-        bits.append("жилое ✓")
-    elif soft.living_condition is False:
-        bits.append("под ремонт")
-    if soft.has_balcony is True:
-        bits.append("балкон/лоджия ✓")
-    if soft.not_corner is True:
-        bits.append("не угловая ✓")
-    elif soft.not_corner is False:
-        bits.append("угловая")
-    return ", ".join(bits)
-
-
 def format_listing(listing: Listing) -> str:
     parts = [
-        f"<b>{escape(listing.score_badge)}</b> · {listing.score}/100",
         f"<b>{escape(listing.title)}</b>",
         f"💰 {escape(listing.price_display)}",
     ]
@@ -49,55 +32,27 @@ def format_listing(listing: Listing) -> str:
         meta.append(listing.floor)
     if meta:
         parts.append(" · ".join(escape(m) for m in meta))
-    soft = _soft_flags(listing)
-    if soft:
-        parts.append(f"✨ {escape(soft)}")
-    if listing.bucket == "needs_review":
-        parts.append("🔎 этаж не указан — нужна ручная проверка")
+    if listing.posted_label:
+        parts.append(f"🕒 {escape(listing.posted_label)}")
     if listing.owner:
         parts.append(f"👤 {escape(listing.owner)}")
     parts.append(f'<a href="{escape(listing.url, quote=True)}">Открыть на Крыше</a>')
     return "\n".join(parts)
 
 
-def format_digest(
-    main: list[Listing],
-    *,
-    header: str,
-    review: list[Listing] | None = None,
-) -> list[str]:
-    review = review or []
-    if not main and not review:
+def format_digest(listings: list[Listing], *, header: str) -> list[str]:
+    if not listings:
         return [f"{header}\n\nНовых подходящих объявлений нет."]
 
     chunks: list[str] = []
-    current = (
-        f"{header}\n"
-        f"Топ совпадений: <b>{len(main)}</b>"
-        + (f" · на проверку: <b>{len(review)}</b>" if review else "")
-        + "\n"
-    )
-
-    def append_block(title: str, listings: list[Listing]) -> None:
-        nonlocal current
-        if not listings:
-            return
-        section = f"\n<b>{escape(title)}</b>"
-        if len(current) + len(section) > MAX_MESSAGE_LEN:
+    current = f"{header}\nСвежие подходящие: <b>{len(listings)}</b>\n"
+    for listing in listings:
+        block = "\n\n" + format_listing(listing)
+        if len(current) + len(block) > MAX_MESSAGE_LEN:
             chunks.append(current)
-            current = header + " (продолжение)\n" + section
+            current = header + " (продолжение)\n" + format_listing(listing)
         else:
-            current += section
-        for listing in listings:
-            block = "\n\n" + format_listing(listing)
-            if len(current) + len(block) > MAX_MESSAGE_LEN:
-                chunks.append(current)
-                current = header + " (продолжение)\n" + format_listing(listing)
-            else:
-                current += block
-
-    append_block("Основная выдача", main)
-    append_block("Требует проверки (этаж)", review)
+            current += block
     chunks.append(current)
     return chunks
 
@@ -121,14 +76,8 @@ class TelegramNotifier:
         if self._owns_client:
             self.client.close()
 
-    def send_digest(
-        self,
-        main: list[Listing],
-        *,
-        header: str,
-        review: list[Listing] | None = None,
-    ) -> None:
-        messages = format_digest(main, header=header, review=review)
+    def send_digest(self, listings: list[Listing], *, header: str) -> None:
+        messages = format_digest(listings, header=header)
         for message in messages:
             self.send_html(message)
 

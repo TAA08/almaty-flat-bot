@@ -23,11 +23,11 @@ class FiltersConfig(BaseModel):
     area_to: float | None = None
     # Secondary market only (exclude developer newbuilds / ЖК cards)
     secondary_only: bool = True
-    # Hard: floor must not be first or last; missing floor → needs_review
+    # Hard: floor must not be first or last; missing floor → reject
     exclude_first_last_floor: bool = True
+    require_floor_info: bool = True
     owners_only: bool = False
     districts: list[DistrictConfig] = Field(default_factory=list)
-    # Legacy free-text district needles (optional extra)
     district_keywords: list[str] = Field(default_factory=list)
     include_keywords: list[str] = Field(default_factory=list)
     exclude_keywords: list[str] = Field(
@@ -44,10 +44,6 @@ class FiltersConfig(BaseModel):
             "магазин",
         ]
     )
-    # Soft scoring weights
-    score_living: int = 40
-    score_balcony: int = 30
-    score_not_corner: int = 30
     # Flag suspiciously cheap offers (still kept if hard filters pass)
     suspicious_price_per_m2_below: int = 350_000
     suspicious_absolute_below: int = 12_000_000
@@ -74,9 +70,8 @@ class AppConfig(BaseModel):
     filters: FiltersConfig = Field(default_factory=FiltersConfig)
     # Pages per district alias
     max_pages: int = 2
-    # Prefer few strong matches
-    max_notify: int = 5
-    max_review_notify: int = 3
+    # Cap per digest; prefer freshest matches
+    max_notify: int = 15
     schedule: ScheduleConfig = Field(default_factory=ScheduleConfig)
     telegram: TelegramConfig = Field(default_factory=TelegramConfig)
     storage: StorageConfig = Field(default_factory=StorageConfig)
@@ -123,6 +118,17 @@ def load_config(path: Path | str | None = None) -> AppConfig:
             data = {}
     else:
         data = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+
+    # Drop obsolete scoring keys from older configs without failing.
+    filters = data.get("filters")
+    if isinstance(filters, dict):
+        for key in (
+            "score_living",
+            "score_balcony",
+            "score_not_corner",
+        ):
+            filters.pop(key, None)
+    data.pop("max_review_notify", None)
 
     cfg = AppConfig.model_validate(data)
     if not cfg.filters.districts:

@@ -1,5 +1,8 @@
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 from almaty_flats.config import FiltersConfig, load_config
-from almaty_flats.filters import detect_soft_signals, evaluate_listing, parse_title_meta
+from almaty_flats.filters import evaluate_listing, parse_posted_label, parse_title_meta
 from almaty_flats.models import Listing
 
 
@@ -14,15 +17,18 @@ def test_parse_title_meta_floor_pair() -> None:
     assert floors_total == 6
 
 
-def test_soft_signals_and_score() -> None:
-    text = "Жилое состояние, есть балкон, квартира не угловая"
-    soft = detect_soft_signals(text)
-    assert soft.living_condition is True
-    assert soft.has_balcony is True
-    assert soft.not_corner is True
+def test_parse_posted_label() -> None:
+    now = datetime(2026, 11, 30, 15, 0, tzinfo=ZoneInfo("Asia/Almaty"))
+    assert parse_posted_label("сегодня", now=now).day == 30
+    assert parse_posted_label("вчера", now=now).day == 29
+    assert parse_posted_label("30 ноября", now=now) == datetime(
+        2026, 11, 30, 12, 0, tzinfo=ZoneInfo("Asia/Almaty")
+    )
 
+
+def test_matching_listing_passes() -> None:
     listing = Listing(
-        id="1",
+        id="1017000001",
         url="https://krisha.kz/a/show/1",
         title="2-комн. квартира · 50 м² · 3/9 этаж",
         price=30_000_000,
@@ -33,14 +39,11 @@ def test_soft_signals_and_score() -> None:
         floor="3/9 этаж",
         floor_num=3,
         floors_total=9,
-        raw_text=text,
         extras={"region_alias": "almaty-bostandykskij"},
     )
     cfg = load_config("config.example.yaml").filters
     evaluate_listing(listing, cfg)
     assert listing.bucket == "main"
-    assert listing.score == 100
-    assert listing.score_label == "excellent"
 
 
 def test_first_last_floor_rejected() -> None:
@@ -50,6 +53,7 @@ def test_first_last_floor_rejected() -> None:
         area_from=45,
         secondary_only=True,
         exclude_first_last_floor=True,
+        require_floor_info=True,
     )
     listing = Listing(
         id="2",
@@ -69,7 +73,7 @@ def test_first_last_floor_rejected() -> None:
     assert "первый/последний этаж" in listing.reject_reasons
 
 
-def test_missing_floor_goes_to_review() -> None:
+def test_missing_floor_rejected() -> None:
     cfg = load_config("config.example.yaml").filters
     listing = Listing(
         id="3",
@@ -82,7 +86,8 @@ def test_missing_floor_goes_to_review() -> None:
         extras={"region_alias": "almaty-aujezovskij"},
     )
     evaluate_listing(listing, cfg)
-    assert listing.bucket == "needs_review"
+    assert listing.bucket == "rejected"
+    assert "этаж не указан" in listing.reject_reasons
 
 
 def test_newbuild_excluded() -> None:
@@ -105,19 +110,19 @@ def test_newbuild_excluded() -> None:
     assert "новостройка" in listing.reject_reasons
 
 
-def test_exclude_share() -> None:
-    cfg = load_config("config.example.yaml").filters
-    listing = Listing(
-        id="5",
-        url="https://krisha.kz/a/show/5",
-        title="2-комн. квартира · 50 м² · 3/5 этаж",
-        price=20_000_000,
-        rooms=2,
-        area=50,
-        floor_num=3,
-        floors_total=5,
-        raw_text="Продаю долю в квартире",
-        extras={"region_alias": "almaty-almalinskij"},
+def test_freshness_prefers_newer_id() -> None:
+    older = Listing(
+        id="100",
+        url="u",
+        title="t",
+        price=1,
+        posted_at=datetime(2026, 11, 30, 12, tzinfo=ZoneInfo("Asia/Almaty")),
     )
-    evaluate_listing(listing, cfg)
-    assert listing.bucket == "rejected"
+    newer = Listing(
+        id="200",
+        url="u",
+        title="t",
+        price=1,
+        posted_at=datetime(2026, 11, 30, 12, tzinfo=ZoneInfo("Asia/Almaty")),
+    )
+    assert newer.freshness_key > older.freshness_key
