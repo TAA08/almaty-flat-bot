@@ -1,0 +1,88 @@
+# Almaty Flats → Telegram
+
+Парсер объявлений о продаже квартир в Алматы с [Krisha.kz](https://krisha.kz) и дайджест в Telegram дважды в день.
+
+Источник — внутренний map AJAX API Крыши (`/a/ajax-map-list/map/...`), который отдаёт карточки без обхода HTML-страниц выдачи (те закрыты SafeLine WAF).
+
+## Что умеет
+
+- Фильтры: комнаты, цена, площадь, районы, только хозяин, include/exclude слова
+- Дедупликация в SQLite — повторно не присылает уже виденные объявления
+- Разовый прогон или планировщик (по умолчанию 09:30 и 19:00, `Asia/Almaty`)
+- Dry-run без Telegram для проверки фильтров
+
+## Быстрый старт
+
+```bash
+# Python 3.12+
+uv sync
+
+cp config.example.yaml config.yaml
+cp .env.example .env
+# отредактируйте фильтры в config.yaml
+# добавьте TELEGRAM_BOT_TOKEN и TELEGRAM_CHAT_ID в .env
+```
+
+### Telegram-бот
+
+1. Создайте бота у [@BotFather](https://t.me/BotFather), скопируйте токен
+2. Напишите боту `/start`
+3. Узнайте свой `chat_id` у [@userinfobot](https://t.me/userinfobot)
+4. Пропишите в `.env`:
+
+```env
+TELEGRAM_BOT_TOKEN=123456:ABC...
+TELEGRAM_CHAT_ID=123456789
+```
+
+### Команды
+
+```bash
+# Проверка без Telegram (печать в консоль)
+uv run almaty-flats once --dry-run
+
+# Один реальный дайджест
+uv run almaty-flats once
+
+# Переслать подходящие ещё раз (игнор seen.db)
+uv run almaty-flats once --force --dry-run
+
+# Фоновый режим: два раза в день
+uv run almaty-flats schedule
+```
+
+На сервере удобно держать `schedule` через systemd, Docker или `tmux`/`screen`.
+
+## Конфиг
+
+Смотрите `config.example.yaml`. Важные поля:
+
+| Поле | Смысл |
+|------|--------|
+| `filters.rooms` | Список комнат, например `[1, 2, 3]` |
+| `filters.price_from` / `price_to` | Цена в тенге |
+| `filters.districts` | Подстроки района/адреса (`Медеуский`, `Навои`…) |
+| `filters.owners_only` | Только «хозяин недвижимости» |
+| `max_pages` | Сколько страниц Крыши смотреть (~20 объявлений на страницу) |
+| `max_notify` | Лимит объявлений в одном сообщении-дайджесте |
+| `schedule.times` | Время рассылки в таймзоне `Asia/Almaty` |
+
+## Как это устроено
+
+1. Запрос к `https://krisha.kz/a/ajax-map-list/map/prodazha/kvartiry/almaty/` с фильтрами Крыши
+2. Разбор JSON (`adverts` + HTML сайдбара карты)
+3. Локальные фильтры (районы, площадь, ключевые слова)
+4. Сравнение с `data/seen.db`
+5. HTML-сообщение в Telegram
+
+Обычные страницы `/prodazha/kvartiry/...` из датацентров часто отдают капчу SafeLine — поэтому парсер специально ходит через map API.
+
+## Тесты
+
+```bash
+uv run pytest
+```
+
+## Дисклеймер
+
+Инструмент для личного мониторинга публичных объявлений. Соблюдайте правила Крыши, не долбите API частыми запросами и не используйте для коммерческого парсинга без разрешения площадки.
