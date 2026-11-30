@@ -58,8 +58,10 @@ uv run almaty-flats schedule
 
 Чтобы рассылка шла **без ноутбука и без cloud-агента**, как постоянный cron на GitHub:
 
-1. Создай репозиторий на GitHub (например `TAA08/almaty-flats`) и запушь этот код в `main`.
-2. Settings → Secrets and variables → Actions → New repository secret:
+Репозиторий уже создан: https://github.com/TAA08/almaty-flat-bot
+
+1. Secrets уже можно проверить в Settings → Secrets and variables → Actions (должны быть `TELEGRAM_BOT_TOKEN` и `TELEGRAM_CHAT_ID`).
+2. Если секретов нет — добавь:
    - `TELEGRAM_BOT_TOKEN`
    - `TELEGRAM_CHAT_ID`
 3. Actions → **Almaty flats digest** → Run workflow (ручная проверка).
