@@ -1,50 +1,62 @@
-# Скопируйте в config.yaml и подстройте под себя.
+# Профиль поиска: вторичка Алматы по ТЗ покупателя.
+# Скопируйте в config.yaml.
 
 city: almaty
-deal: sale  # sale | rent
+deal: sale  # только продажа; аренда исключается
 
 filters:
-  # Комнаты: список чисел. Пусто = любые.
-  rooms: [1, 2, 3]
-  # Цена в тенге
-  price_from: 15000000
-  price_to: 55000000
-  # Площадь м² (доп. фильтр после парсинга карточки)
-  area_from: 35
-  area_to: 120
-  # Районы / фрагменты адреса (без учёта регистра). Пусто = любые.
-  districts:
-    - Медеуский
-    - Бостандыкский
-    - Алмалинский
-  # Только объявления от хозяина
+  rooms: [2, 3]
+  price_from: null
+  price_to: 45000000
+  area_from: 45
+  area_to: null
+  secondary_only: true
+  exclude_first_last_floor: true
   owners_only: false
-  # Ключевые слова в заголовке/адресе (хотя бы одно). Пусто = без ограничения.
-  include_keywords: []
-  # Исключить, если встречается любое из слов
+
+  districts:
+    - alias: almaty-aujezovskij
+      names: [Ауэзовский, "Ауэзовский р-н", "Ауэзовский район"]
+    - alias: almaty-bostandykskij
+      names: [Бостандыкский, "Бостандыкский р-н", "Бостандыкский район"]
+    - alias: almaty-nauryzbajskiy
+      names: [Наурызбайский, "Наурызбайский р-н", "Наурызбайский район"]
+    - alias: almaty-almalinskij
+      names: [Алмалинский, "Алмалинский р-н", "Алмалинский район"]
+
   exclude_keywords:
-    - хостел
     - доля
-    - комнату
+    - койко
+    - хостел
+    - общежити
+    - таунхаус
+    - участок
+    - свободного назначения
+    - офис
+    - магазин
 
-# Сколько страниц выдачи смотреть за один прогон (по ~20 объявлений)
-max_pages: 3
+  # Soft score: жилое +40, балкон +30, не угловая +30
+  score_living: 40
+  score_balcony: 30
+  score_not_corner: 30
+  suspicious_price_per_m2_below: 350000
+  suspicious_absolute_below: 12000000
 
-# Сколько новых объявлений максимум отправлять за один дайджест
-max_notify: 15
+# Страниц на каждый район (~20 объявлений)
+max_pages: 2
+# Лучше 5 сильных, чем 50 случайных
+max_notify: 5
+max_review_notify: 3
 
 schedule:
   timezone: Asia/Almaty
-  # Два раза в день (локальное время Алматы / UTC+5)
   times:
     - "09:30"
     - "19:00"
 
 telegram:
-  # Можно задать здесь или через TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID
   bot_token: ""
   chat_id: ""
-  # dry_run: только печать в консоль, без Telegram
   dry_run: false
 
 storage:

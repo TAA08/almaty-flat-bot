@@ -9,14 +9,13 @@ import httpx
 from bs4 import BeautifulSoup
 
 from almaty_flats.config import AppConfig, FiltersConfig
-from almaty_flats.filters import parse_title_meta
+from almaty_flats.filters import detect_newbuild, parse_title_meta
 from almaty_flats.models import Listing
 
 logger = logging.getLogger(__name__)
 
 BASE = "https://krisha.kz"
-# Map AJAX list bypasses SafeLine WAF that blocks /prodazha/... HTML pages.
-LIST_PATH = "/a/ajax-map-list/map/{deal}/kvartiry/{city}/"
+LIST_PATH = "/a/ajax-map-list/map/{deal}/kvartiry/{region}/"
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -58,6 +57,12 @@ class KrishaScraper:
     def __exit__(self, *args: object) -> None:
         self.close()
 
+    def regions(self) -> list[str]:
+        districts = self.config.filters.districts
+        if districts:
+            return [d.alias for d in districts]
+        return [self.config.city]
+
     def build_params(self, page: int, filters: FiltersConfig) -> list[tuple[str, str]]:
         params: list[tuple[str, str]] = [("page", str(page))]
         for room in filters.rooms:
@@ -66,21 +71,26 @@ class KrishaScraper:
             params.append(("das[price][from]", str(filters.price_from)))
         if filters.price_to is not None:
             params.append(("das[price][to]", str(filters.price_to)))
+        if filters.area_from is not None:
+            params.append(("das[live.square][from]", str(int(filters.area_from))))
+        if filters.area_to is not None:
+            params.append(("das[live.square][to]", str(int(filters.area_to))))
+        if filters.secondary_only:
+            # Prefer secondary inventory; still filter complexes client-side.
+            params.append(("das[novostroiki]", "0"))
         if filters.owners_only:
             params.append(("das[who]", "1"))
         return params
 
-    def list_url(self) -> str:
+    def list_url(self, region: str) -> str:
         deal = DEAL_PATH[self.config.deal]
-        return BASE + LIST_PATH.format(deal=deal, city=self.config.city)
+        return BASE + LIST_PATH.format(deal=deal, region=region)
 
-    def fetch_page(self, page: int = 1) -> dict[str, Any]:
-        url = self.list_url()
+    def fetch_page(self, region: str, page: int = 1) -> dict[str, Any]:
+        url = self.list_url(region)
         params = self.build_params(page, self.config.filters)
-        referer = (
-            f"{BASE}/map/{DEAL_PATH[self.config.deal]}/kvartiry/{self.config.city}/"
-        )
-        logger.info("Krisha page %s: %s?%s", page, url, urlencode(params))
+        referer = f"{BASE}/map/{DEAL_PATH[self.config.deal]}/kvartiry/{region}/"
+        logger.info("Krisha %s p%s: %s?%s", region, page, url, urlencode(params))
         response = self.client.get(url, params=params, headers={"Referer": referer})
         response.raise_for_status()
         data = response.json()
@@ -91,20 +101,26 @@ class KrishaScraper:
     def fetch_listings(self, max_pages: int | None = None) -> list[Listing]:
         pages = max_pages if max_pages is not None else self.config.max_pages
         found: dict[str, Listing] = {}
-        for page in range(1, pages + 1):
-            data = self.fetch_page(page)
-            batch = self.parse_response(data)
-            if not batch:
-                logger.info("Empty page %s, stop", page)
-                break
-            for item in batch:
-                found[item.id] = item
-            pager = data.get("pager") or ""
-            if f'data-page="{page + 1}"' not in pager and f"?page={page + 1}" not in pager:
-                break
+        for region in self.regions():
+            for page in range(1, pages + 1):
+                data = self.fetch_page(region, page)
+                batch = self.parse_response(data, region_alias=region)
+                if not batch:
+                    logger.info("Empty %s page %s, next region", region, page)
+                    break
+                for item in batch:
+                    found[item.id] = item
+                pager = data.get("pager") or ""
+                if (
+                    f'data-page="{page + 1}"' not in pager
+                    and f"?page={page + 1}" not in pager
+                ):
+                    break
         return list(found.values())
 
-    def parse_response(self, data: dict[str, Any]) -> list[Listing]:
+    def parse_response(
+        self, data: dict[str, Any], *, region_alias: str = ""
+    ) -> list[Listing]:
         adverts = data.get("adverts") or {}
         soup = BeautifulSoup(data.get("html") or "", "lxml")
         listings: list[Listing] = []
@@ -126,15 +142,16 @@ class KrishaScraper:
             owner = ""
             if owner_el:
                 owner = " ".join(owner_el.get_text(" ", strip=True).split())
-                # Drop long verification tooltips pasted into the label block.
                 for marker in ("Подробнее", "Специалист подтвердил"):
                     if marker in owner:
                         owner = owner.split(marker, 1)[0].strip()
                 if owner.startswith("Личность подтверждена"):
                     owner = "Специалист (личность подтверждена)"
+
             img = card.select_one("img.a-image__img")
             photo = ""
             district = ""
+            alt = ""
             if img:
                 photo = img.get("src") or ""
                 alt = img.get("alt") or ""
@@ -143,31 +160,73 @@ class KrishaScraper:
                     district = dm.group(1).strip()
 
             meta = adverts.get(listing_id) if isinstance(adverts, dict) else None
+            if not isinstance(meta, dict):
+                meta = {}
+
             price: int | None = None
-            if isinstance(meta, dict) and meta.get("price") is not None:
+            if meta.get("price") is not None:
                 try:
                     price = int(meta["price"])
                 except (TypeError, ValueError):
                     price = None
             if price is None:
                 digits = re.sub(r"[^\d]", "", price_text)
+                # "от 43 082 226" still parses; ok for filtering
                 price = int(digits) if digits else None
 
-            if isinstance(meta, dict) and meta.get("photos"):
+            photo_text_bits: list[str] = []
+            if meta.get("photos"):
                 photos = meta["photos"]
                 if photos and isinstance(photos[0], dict):
                     photo = photos[0].get("src") or photo
-                    alt = photos[0].get("alt") or ""
+                    alt = photos[0].get("alt") or alt
                     dm = _DISTRICT_RE.search(alt)
                     if dm and not district:
                         district = dm.group(1).strip()
+                for ph in photos:
+                    if isinstance(ph, dict):
+                        photo_text_bits.append(str(ph.get("alt") or ""))
+                        photo_text_bits.append(str(ph.get("title") or ""))
 
-            rooms, area, floor = parse_title_meta(title)
+            if meta.get("addressTitle") and not address:
+                address = str(meta["addressTitle"])
+            if meta.get("title") and not title:
+                title = str(meta["title"])
+
+            rooms, area, floor, floor_num, floors_total = parse_title_meta(title)
+            if meta.get("rooms") is not None:
+                try:
+                    rooms = int(meta["rooms"])
+                except (TypeError, ValueError):
+                    pass
+            if meta.get("square") is not None:
+                try:
+                    area = float(meta["square"])
+                except (TypeError, ValueError):
+                    pass
+
+            # Floor often only in HTML title, not JSON title
+            if floor_num is None:
+                _, _, floor, floor_num, floors_total = parse_title_meta(
+                    card.get_text(" ", strip=True)
+                )
+
             href = title_el.get("href") if title_el else None
             if not href:
                 link = card.select_one("a[href*='/a/show/']")
                 href = link.get("href") if link else f"/a/show/{listing_id}"
             url = href if str(href).startswith("http") else BASE + str(href)
+
+            raw_text = " ".join(
+                part
+                for part in (
+                    card.get_text(" ", strip=True),
+                    alt,
+                    *photo_text_bits,
+                )
+                if part
+            )
+            is_newbuild = detect_newbuild(raw_text, meta)
 
             listings.append(
                 Listing(
@@ -180,10 +239,18 @@ class KrishaScraper:
                     rooms=rooms,
                     area=area,
                     floor=floor,
-                    owner=owner,
+                    floor_num=floor_num,
+                    floors_total=floors_total,
+                    owner=owner or str(meta.get("ownerName") or ""),
                     photo_url=photo,
-                    raw_text=card.get_text(" ", strip=True),
-                    extras={"storage": card.get("data-storage")},
+                    raw_text=raw_text,
+                    is_newbuild=is_newbuild,
+                    extras={
+                        "storage": card.get("data-storage"),
+                        "region_alias": region_alias,
+                        "userType": meta.get("userType"),
+                        "complexName": meta.get("complexName"),
+                    },
                 )
             )
         return listings

@@ -7,6 +7,8 @@ SAMPLE = {
         "1017874597": {
             "id": 1017874597,
             "price": 29500000,
+            "rooms": 2,
+            "square": 36,
             "photos": [
                 {
                     "src": "https://example.com/photo.jpg",
@@ -36,13 +38,16 @@ SAMPLE = {
 
 def test_parse_response() -> None:
     scraper = KrishaScraper(AppConfig())
-    listings = scraper.parse_response(SAMPLE)
+    listings = scraper.parse_response(SAMPLE, region_alias="almaty-medeuskij")
     assert len(listings) == 1
     item = listings[0]
     assert item.id == "1017874597"
     assert item.price == 29_500_000
     assert item.rooms == 2
     assert item.area == 36
+    assert item.floor_num == 8
+    assert item.floors_total == 9
     assert "Медеуский" in item.district
     assert item.url.endswith("/a/show/1017874597")
     assert "Хозяин" in item.owner
+    assert item.extras["region_alias"] == "almaty-medeuskij"
