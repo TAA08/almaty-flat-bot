@@ -54,6 +54,24 @@ uv run almaty-flats schedule
 
 На сервере удобно держать `schedule` через systemd, Docker или `tmux`/`screen`.
 
+## GitHub Actions (рекомендуется)
+
+Чтобы рассылка шла **без ноутбука и без cloud-агента**, как постоянный cron на GitHub:
+
+1. Создай репозиторий на GitHub (например `TAA08/almaty-flats`) и запушь этот код в `main`.
+2. Settings → Secrets and variables → Actions → New repository secret:
+   - `TELEGRAM_BOT_TOKEN`
+   - `TELEGRAM_CHAT_ID`
+3. Actions → **Almaty flats digest** → Run workflow (ручная проверка).
+4. Дальше GitHub сам запускает job:
+   - **09:30** Алматы (`cron 30 4 * * *` UTC)
+   - **19:00** Алматы (`cron 0 14 * * *` UTC)
+
+Workflow: [`.github/workflows/digest.yml`](.github/workflows/digest.yml).  
+База `data/seen.db` сохраняется между запусками через Actions Cache, чтобы не слать одно и то же.
+
+> Cron на GitHub иногда опаздывает на несколько минут — это нормально.
+
 ## Конфиг
 
 Смотрите `config.example.yaml`. Важные поля:
