@@ -1,0 +1,61 @@
+name: Almaty flats digest
+
+on:
+  schedule:
+    # Asia/Almaty = UTC+5 (без DST)
+    - cron: "30 4 * * *"   # 09:30 Алматы
+    - cron: "0 14 * * *"   # 19:00 Алматы
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  actions: write  # cache / artifacts for seen.db
+
+concurrency:
+  group: almaty-flats-digest
+  cancel-in-progress: false
+
+jobs:
+  digest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Install project
+        run: uv sync --frozen
+
+      - name: Restore seen database
+        uses: actions/cache/restore@v4
+        with:
+          path: data/seen.db
+          key: seen-db-${{ github.run_id }}
+          restore-keys: |
+            seen-db-
+
+      - name: Prepare config
+        run: |
+          mkdir -p data
+          cp config.example.yaml config.yaml
+
+      - name: Run digest
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: uv run almaty-flats once
+
+      - name: Save seen database
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: data/seen.db
+          key: seen-db-${{ github.run_id }}
