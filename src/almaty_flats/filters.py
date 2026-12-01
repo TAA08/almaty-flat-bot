@@ -12,11 +12,14 @@ _AREA_RE = re.compile(r"(\d+(?:[.,]\d+)?)\s*м²")
 _FLOOR_PAIR_RE = re.compile(r"(\d+)\s*/\s*(\d+)\s*этаж", re.IGNORECASE)
 _FLOOR_ONLY_RE = re.compile(r"(\d+)\s*этаж", re.IGNORECASE)
 
-_NEWBUILD_MARKERS = (
-    "новостройка",
+# Primary-market / developer signals only.
+# Presence of ЖК / complexId / complexName is NOT enough: secondary resale
+# inside a residential complex is allowed.
+_PRIMARY_MARKERS = (
     "от застройщика",
-    "жк «",
-    'жк "',
+    "продажа от застройщика",
+    "квартира от застройщика",
+    "от строительной компании",
 )
 _EXCLUSION_EXTRA = (
     "аренда",
@@ -146,7 +149,7 @@ def is_excluded(listing: Listing, filters: FiltersConfig) -> list[str]:
         reasons.append("площадь > max")
 
     if filters.secondary_only and listing.is_newbuild:
-        reasons.append("новостройка")
+        reasons.append("первичка/застройщик")
 
     needles = district_needles(filters)
     if needles and not _contains_any(text, needles):
@@ -205,9 +208,15 @@ def passes_filters(listing: Listing, filters: FiltersConfig) -> bool:
 
 
 def detect_newbuild(text: str, meta: dict | None = None) -> bool:
+    """True for developer/primary sales, not for secondary flats in a ЖК."""
+    if meta and meta.get("userType") == "complex":
+        return True
+    owner = ""
     if meta:
-        if meta.get("complexId") or meta.get("userType") == "complex":
-            return True
-        if meta.get("complexName"):
-            return True
-    return _contains_any(text, _NEWBUILD_MARKERS)
+        owner = str(meta.get("ownerName") or "")
+    haystack = f"{text} {owner}".strip()
+    if _contains_any(haystack, _PRIMARY_MARKERS):
+        return True
+    if _contains_any(owner, ("застройщик",)):
+        return True
+    return False

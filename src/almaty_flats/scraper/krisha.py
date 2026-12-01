@@ -76,7 +76,7 @@ class KrishaScraper:
         if filters.area_to is not None:
             params.append(("das[live.square][to]", str(int(filters.area_to))))
         if filters.secondary_only:
-            # Prefer secondary inventory; still filter complexes client-side.
+            # Krisha "не новостройки" tab; client still drops developer sellers.
             params.append(("das[novostroiki]", "0"))
         if filters.owners_only:
             params.append(("das[who]", "1"))

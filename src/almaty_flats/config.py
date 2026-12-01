@@ -21,7 +21,7 @@ class FiltersConfig(BaseModel):
     price_to: int | None = 45_000_000
     area_from: float | None = 45
     area_to: float | None = None
-    # Secondary market only (exclude developer newbuilds / ЖК cards)
+    # Secondary market only (exclude developer/primary; ЖК resale is OK)
     secondary_only: bool = True
     # Hard: floor must not be first or last; missing floor → reject
     exclude_first_last_floor: bool = True

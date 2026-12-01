@@ -90,7 +90,7 @@ def test_missing_floor_rejected() -> None:
     assert "этаж не указан" in listing.reject_reasons
 
 
-def test_newbuild_excluded() -> None:
+def test_developer_primary_excluded() -> None:
     cfg = load_config("config.example.yaml").filters
     listing = Listing(
         id="4",
@@ -102,12 +102,47 @@ def test_newbuild_excluded() -> None:
         floor_num=4,
         floors_total=9,
         is_newbuild=True,
-        raw_text="Новостройка ЖК Test",
+        raw_text="Продажа от застройщика в ЖК Test",
         extras={"region_alias": "almaty-almalinskij"},
     )
     evaluate_listing(listing, cfg)
     assert listing.bucket == "rejected"
-    assert "новостройка" in listing.reject_reasons
+    assert "первичка/застройщик" in listing.reject_reasons
+
+
+def test_zhk_secondary_resale_allowed() -> None:
+    """Квартира во вторичке внутри ЖК — не первичка."""
+    from almaty_flats.filters import detect_newbuild
+
+    assert not detect_newbuild(
+        "2-комн. квартира в ЖК «Alma City», хозяин",
+        {"complexId": 17871381, "complexName": "Alma City", "userType": "owner"},
+    )
+    assert detect_newbuild(
+        "Квартиры в ЖК от застройщика",
+        {"userType": "complex", "complexName": "Alma City"},
+    )
+
+    cfg = load_config("config.example.yaml").filters
+    listing = Listing(
+        id="5",
+        url="https://krisha.kz/a/show/5",
+        title="2-комн. квартира · 50 м² · 4/9 этаж",
+        price=35_000_000,
+        district="Ауэзовский р-н",
+        rooms=2,
+        area=50,
+        floor_num=4,
+        floors_total=9,
+        is_newbuild=False,
+        raw_text="ЖК «Alma City», вторичка",
+        extras={
+            "region_alias": "almaty-aujezovskij",
+            "complexName": "Alma City",
+        },
+    )
+    evaluate_listing(listing, cfg)
+    assert listing.bucket == "main"
 
 
 def test_freshness_prefers_newer_id() -> None:
