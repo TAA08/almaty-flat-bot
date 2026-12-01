@@ -2,9 +2,12 @@ name: Almaty flats digest
 
 on:
   schedule:
-    # Asia/Almaty = UTC+5 (без DST)
-    - cron: "30 4 * * *"   # 09:30 Алматы
-    - cron: "0 14 * * *"   # 19:00 Алматы
+    # Public repo required for reliable cron on free GitHub accounts.
+    # timezone-aware cron (Almaty has no DST).
+    - cron: "30 9 * * *"
+      timezone: Asia/Almaty
+    - cron: "0 19 * * *"
+      timezone: Asia/Almaty
   workflow_dispatch: {}
 
 permissions:
