@@ -2,13 +2,13 @@ name: Almaty flats digest
 
 on:
   schedule:
-    # Public repo required for reliable cron on free GitHub accounts.
-    # timezone-aware cron (Almaty has no DST).
-    - cron: "30 9 * * *"
-      timezone: Asia/Almaty
-    - cron: "0 19 * * *"
-      timezone: Asia/Almaty
+    # Plain UTC (GitHub schedule on this account never fired with timezone:).
+    # Off :00/:30 slightly to reduce high-load drops.
+    - cron: "33 4 * * *"   # ~09:33 Asia/Almaty
+    - cron: "7 14 * * *"   # ~19:07 Asia/Almaty
   workflow_dispatch: {}
+  repository_dispatch:
+    types: [run-digest]
 
 permissions:
   contents: read

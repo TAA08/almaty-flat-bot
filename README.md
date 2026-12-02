@@ -59,19 +59,19 @@ uv run almaty-flats schedule
 Чтобы рассылка шла **без ноутбука и без cloud-агента**, как постоянный cron на GitHub:
 
 Репозиторий: https://github.com/TAA08/almaty-flat-bot  
-(публичный: на free GitHub у приватных репозиториев `schedule` часто не стартует; токен/chat_id лежат только в Actions Secrets, не в коде.)
+(публичный; токен/chat_id только в Actions Secrets.)
 
 1. Secrets: Settings → Secrets and variables → Actions — `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`.
 2. Actions → **Almaty flats digest** → Run workflow (ручная проверка).
-3. Дальше GitHub сам запускает job в `Asia/Almaty`:
-   - **09:30**
-   - **19:00**
+3. Расписание в workflow (UTC): ~**09:33** и ~**19:07** Алматы.
+4. Если в истории Actions нет событий `schedule` — GitHub cron на аккаунте молчит.
+   Надёжный обход: внешний cron (cron-job.org и т.п.) раз в день дергает
+   `workflow_dispatch` или `repository_dispatch` type `run-digest`.
 
 Workflow: [`.github/workflows/digest.yml`](.github/workflows/digest.yml).  
-База `data/seen.db` сохраняется между запусками через Actions Cache, чтобы не слать одно и то же.
+База `data/seen.db` сохраняется между запусками через Actions Cache.
 
-> Cron на GitHub иногда опаздывает на несколько минут — это нормально.  
-> Если в Actions есть только `workflow_dispatch` и нет `schedule` — проверь, что репозиторий публичный (или GitHub Pro).
+> Cron на GitHub иногда опаздывает или пропускает слот — это известное поведение.
 
 ## Конфиг
 
