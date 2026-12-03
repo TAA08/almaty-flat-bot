@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from html import escape
 
 import httpx
@@ -11,6 +12,14 @@ logger = logging.getLogger(__name__)
 
 TELEGRAM_API = "https://api.telegram.org/bot{token}/sendMessage"
 MAX_MESSAGE_LEN = 3900
+SEND_ATTEMPTS = 4
+RETRYABLE = (
+    httpx.ConnectError,
+    httpx.ConnectTimeout,
+    httpx.ReadTimeout,
+    httpx.WriteTimeout,
+    httpx.RemoteProtocolError,
+)
 
 
 def format_listing(listing: Listing) -> str:
@@ -89,16 +98,41 @@ class TelegramNotifier:
             return
 
         url = TELEGRAM_API.format(token=self.bot_token)
-        response = self.client.post(
-            url,
-            json={
-                "chat_id": self.chat_id,
-                "text": text,
-                "parse_mode": "HTML",
-                "disable_web_page_preview": True,
-            },
-        )
-        if response.status_code >= 400:
-            logger.error("Telegram error %s: %s", response.status_code, response.text)
-            response.raise_for_status()
-        logger.info("Telegram message sent to %s", self.chat_id)
+        payload = {
+            "chat_id": self.chat_id,
+            "text": text,
+            "parse_mode": "HTML",
+            "disable_web_page_preview": True,
+        }
+        last_error: Exception | None = None
+        for attempt in range(1, SEND_ATTEMPTS + 1):
+            try:
+                response = self.client.post(url, json=payload)
+                if response.status_code in {408, 429, 500, 502, 503, 504}:
+                    raise httpx.HTTPStatusError(
+                        f"retryable Telegram status {response.status_code}",
+                        request=response.request,
+                        response=response,
+                    )
+                if response.status_code >= 400:
+                    logger.error(
+                        "Telegram error %s: %s", response.status_code, response.text
+                    )
+                    response.raise_for_status()
+                logger.info("Telegram message sent to %s", self.chat_id)
+                return
+            except (*RETRYABLE, httpx.HTTPStatusError) as exc:
+                last_error = exc
+                if attempt >= SEND_ATTEMPTS:
+                    break
+                delay = min(2 ** (attempt - 1), 8)
+                logger.warning(
+                    "Telegram send failed (attempt %s/%s): %s; retry in %ss",
+                    attempt,
+                    SEND_ATTEMPTS,
+                    exc,
+                    delay,
+                )
+                time.sleep(delay)
+        assert last_error is not None
+        raise last_error
